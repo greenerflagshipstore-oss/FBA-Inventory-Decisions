@@ -39,10 +39,17 @@ function getAgedFeePerUnit(age: number, volume: number) {
 }
 
 function getDisposalFee(weight: number) {
-  if (weight <= 0.5) return 0.97;
-  if (weight <= 1.0) return 1.46;
-  if (weight <= 2.0) return 2.20;
-  return 2.83 + (weight - 2.0) * 1.06;
+  if (weight <= 0.5) return 0.84;
+  if (weight <= 1.0) return 1.53;
+  if (weight <= 2.0) return 2.27;
+  return 2.89 + Math.ceil(weight - 2.0) * 1.06;
+}
+
+function getLiquidationProcessingFee(weight: number) {
+  if (weight <= 0.5) return 0.25;
+  if (weight <= 1.0) return 0.30;
+  if (weight <= 2.0) return 0.35;
+  return 0.40 + Math.ceil(weight - 2.0) * 0.20;
 }
 
 // --- Components ---
@@ -254,6 +261,14 @@ export default function App() {
     const totalDisposalCost = totalInventory * unitDisposalFee;
     const disposalLoss = -(totalPrincipal + totalDisposalCost);
 
+    // Liquidation
+    const grossRecoveryValue = targetPrice * 0.05;
+    const liquidationReferralFee = grossRecoveryValue * 0.15;
+    const liquidationProcessingFee = getLiquidationProcessingFee(weight);
+    const netRecoveryPerUnit = grossRecoveryValue - liquidationReferralFee - liquidationProcessingFee;
+    const totalLiquidationRecovery = totalInventory * netRecoveryPerUnit;
+    const liquidationLoss = totalLiquidationRecovery - totalPrincipal;
+
     let currentBatches = inventoryBatches
       .map(b => ({ age: b.defaultAge, quantity: Number(b.quantity) || 0 }))
       .filter(b => b.quantity > 0);
@@ -362,6 +377,7 @@ export default function App() {
       totalPrincipal,
       finalPnL: totalNetCashFlow - totalPrincipal,
       disposalLoss,
+      liquidationLoss,
       unitGrossMargin,
       totalInventory
     };
@@ -371,8 +387,9 @@ export default function App() {
     targetPrice, adPercent, dailySales
   ]);
 
-  const { results, daysToClear, cleared, endDate, totalNetCashFlow, totalPrincipal, finalPnL, disposalLoss, unitGrossMargin, totalInventory } = simulation;
+  const { results, daysToClear, cleared, endDate, totalNetCashFlow, totalPrincipal, finalPnL, disposalLoss, liquidationLoss, unitGrossMargin, totalInventory } = simulation;
   const isWorseThanDisposal = finalPnL < disposalLoss;
+  const isWorseThanLiquidation = finalPnL < liquidationLoss;
 
   const formatCurrency = (val: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val);
 
@@ -576,7 +593,7 @@ export default function App() {
           <div className="lg:col-span-9 space-y-6">
             
             {/* Executive Summary */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
               <StatCard 
                 title="预计清空时间" 
                 value={!cleared ? "> 3 年" : `${daysToClear} 天`} 
@@ -591,17 +608,28 @@ export default function App() {
                 valueColor={totalNetCashFlow >= 0 ? "text-emerald-400" : "text-red-400"}
               />
               <StatCard 
-                title="整批货本金总额" 
-                value={formatCurrency(totalPrincipal)} 
-                subtext="采购成本 + 头程 + 配置费"
-                icon={Package} 
+                title="最终盈亏 (降价清仓)" 
+                value={formatCurrency(finalPnL)} 
+                subtext={`整批货本金总额: ${formatCurrency(totalPrincipal)}`}
+                icon={TrendingDown}
+                valueColor={finalPnL >= 0 ? "text-emerald-400" : (isWorseThanDisposal && isWorseThanLiquidation ? "text-red-500" : "text-amber-400")}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+              <StatCard 
+                title="Plan B1: 一键弃置盈亏" 
+                value={formatCurrency(disposalLoss)} 
+                subtext={`单件弃置费: ${formatCurrency(getDisposalFee(weight))} | 无任何收益`}
+                icon={Package}
+                valueColor="text-slate-300"
               />
               <StatCard 
-                title="最终盈亏" 
-                value={formatCurrency(finalPnL)} 
-                subtext={`Plan B (一键弃置): ${formatCurrency(disposalLoss)}`}
-                icon={TrendingDown}
-                valueColor={finalPnL >= 0 ? "text-emerald-400" : (isWorseThanDisposal ? "text-red-500" : "text-amber-400")}
+                title="Plan B2: 批量清货盈亏" 
+                value={formatCurrency(liquidationLoss)} 
+                subtext={`单件处理费: ${formatCurrency(getLiquidationProcessingFee(weight))} | 佣金: 15%`}
+                icon={Package}
+                valueColor="text-slate-300"
               />
             </div>
 
