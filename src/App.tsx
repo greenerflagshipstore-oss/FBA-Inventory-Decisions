@@ -628,6 +628,11 @@ export default function App() {
                <div className="text-sm flex items-center gap-2 bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-700">
                  <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
                  <span className="text-slate-300">{user.email}</span>
+                 {user.email === 'greenerflagshipstore@gmail.com' && (
+                   <a href="https://console.firebase.google.com/project/magnetic-blade-479508-c5/firestore/databases/ai-studio-2e49efc1-7a52-43af-87e4-5c4d3bacc896/data/~2Fteam_asin_data" target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 transition-colors ml-4 font-medium text-xs border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 rounded">
+                     查看云端数据库
+                   </a>
+                 )}
                  <button onClick={handleLogout} className="text-blue-400 hover:text-blue-300 transition-colors ml-2 font-medium">退出</button>
                </div>
             ) : (
