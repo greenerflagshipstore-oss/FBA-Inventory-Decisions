@@ -440,12 +440,12 @@ export default function App() {
               <FormGroup label="预估日均销量 (units/day)" tooltip="关键变量：拖动以查看对仓储费的影响">
                 <div className="flex items-center gap-3">
                   <input 
-                    type="range" min="0" max="100" step="1" 
+                    type="range" min="0" max="100" step="0.1" 
                     value={dailySales} onChange={e => setDailySales(Number(e.target.value))}
                     className="flex-1 accent-emerald-500"
                   />
                   <Input 
-                    type="number" className="w-16 text-center font-mono" 
+                    type="number" step="0.1" className="w-20 text-center font-mono" 
                     value={dailySales} onChange={e => setDailySales(Number(e.target.value))} 
                   />
                 </div>
