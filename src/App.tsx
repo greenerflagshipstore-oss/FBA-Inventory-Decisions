@@ -9,7 +9,7 @@ import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
 import { auth, db } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithRedirect, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword } from 'firebase/auth';
+import { onAuthStateChanged, signInWithRedirect, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -237,11 +237,22 @@ export default function App() {
     setIsAuthenticating(true);
     try {
       if (authMode === 'login') {
-        await signInWithEmailAndPassword(auth, authEmail, authPassword);
+        const cred = await signInWithEmailAndPassword(auth, authEmail, authPassword);
+        if (!cred.user.emailVerified && cred.user.email !== 'greenerflagshipstore@gmail.com') {
+          try { await sendEmailVerification(cred.user); } catch (e) {}
+          setAuthError('您的邮箱还未验证。已向您重发验证邮件，请点击邮件链接验证后重新登录！');
+          await signOut(auth);
+          setIsAuthenticating(false);
+          return;
+        }
+        setShowAuthModal(false);
       } else {
-        await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        const cred = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        try { await sendEmailVerification(cred.user); } catch (e) {}
+        alert('注册成功！为了保证数据库安全，我们已经向您的邮箱发送了验证邮件。\n\n请前往邮箱（可能在垃圾邮件中）完成验证后，再次登录即可。');
+        await signOut(auth);
+        setShowAuthModal(false);
       }
-      setShowAuthModal(false);
       setAuthPassword(''); // clear password field
     } catch (err: any) {
       console.error("Email auth failed:", err);
@@ -627,6 +638,25 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {user && !user.emailVerified && user.email !== 'greenerflagshipstore@gmail.com' && (
+          <div className="mt-4 bg-orange-500/10 border border-orange-500/30 text-orange-400 px-4 py-3 rounded-lg text-sm flex items-center justify-between shadow-sm">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+              <span><strong>您的邮箱还未验证。</strong>受安全规则限制，您此时无法读取或写入团队数据库。请前往邮箱完成验证后重新登录页面。</span>
+            </div>
+            <button onClick={async () => {
+              try {
+                await sendEmailVerification(user);
+                alert('验证邮件已发送，请查收！若找不到，请检查垃圾邮件夹。');
+              } catch(e:any) {
+                alert('发送失败或发送过于频繁：' + e.message);
+              }
+            }} className="ml-4 px-3 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 transition-colors rounded-md text-xs font-semibold whitespace-nowrap border border-orange-500/20">
+              重发验证邮件
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
