@@ -182,11 +182,46 @@ export default function App() {
 
   // Firebase Auth
   const [user, setUser] = useState<User | null>(null);
+  const [isWhitelisted, setIsWhitelisted] = useState(false);
+
   useEffect(() => {
-    return onAuthStateChanged(auth, setUser);
+    return onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      if (currentUser?.email) {
+        if (currentUser.email === 'greenerflagshipstore@gmail.com') {
+          setIsWhitelisted(true);
+        } else {
+          try {
+            const whitelistRef = doc(db, 'allowed_users', currentUser.email);
+            const docSnap = await getDoc(whitelistRef);
+            setIsWhitelisted(docSnap.exists());
+            if (!docSnap.exists()) {
+               alert('登录成功，但您的邮箱未在白名单中，无法访问数据。请联系管理员添加您的邮箱。');
+               signOut(auth);
+            }
+          } catch (err) {
+            console.error('Failed to check whitelist', err);
+            setIsWhitelisted(false);
+          }
+        }
+      } else {
+        setIsWhitelisted(false);
+      }
+    });
   }, []);
 
-  const handleLogin = () => signInWithPopup(auth, new GoogleAuthProvider());
+  const handleLogin = async () => {
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (err: any) {
+      console.error("Login failed:", err);
+      if (err.code === 'auth/unauthorized-domain') {
+        alert('登录失败：当前域名未被授权。请前往 Firebase Console -> Authentication -> Settings -> Authorized domains 添加您的网站域名！');
+      } else {
+        alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
+      }
+    }
+  };
   const handleLogout = () => signOut(auth);
 
   // 3. File Upload & ASIN Sync
@@ -261,7 +296,7 @@ export default function App() {
   }, [asin, costUploadedData]);
 
   useEffect(() => {
-    if (!asin.trim() || !user) {
+    if (!asin.trim() || !user || !isWhitelisted) {
       setDbSyncStatus('idle');
       return;
     }
@@ -269,9 +304,9 @@ export default function App() {
     
     const fetchDb = async () => {
       setDbSyncStatus('loading');
-      const docPath = `users/${user.uid}/asin_data/${targetAsin}`;
+      const docPath = `team_asin_data/${targetAsin}`;
       try {
-        const docRef = doc(db, 'users', user.uid, 'asin_data', targetAsin);
+        const docRef = doc(db, 'team_asin_data', targetAsin);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data();
@@ -307,14 +342,14 @@ export default function App() {
 
     const timer = setTimeout(fetchDb, 500);
     return () => clearTimeout(timer);
-  }, [asin, user]);
+  }, [asin, user, isWhitelisted]);
 
   const handleSaveToDB = async () => {
-    if (!user || !asin.trim()) return alert('请先登录并输入ASIN');
+    if (!user || (!isWhitelisted) || !asin.trim()) return alert('请先登录并确保有权限，再输入ASIN');
     const targetAsin = asin.trim().toUpperCase();
-    const docPath = `users/${user.uid}/asin_data/${targetAsin}`;
+    const docPath = `team_asin_data/${targetAsin}`;
     try {
-      const docRef = doc(db, 'users', user.uid, 'asin_data', targetAsin);
+      const docRef = doc(db, 'team_asin_data', targetAsin);
       
       const payload: any = {
         unitCost,
@@ -328,7 +363,7 @@ export default function App() {
         tier4: inventoryBatches[3].quantity,
         tier5: inventoryBatches[4].quantity,
         tier6: inventoryBatches[5].quantity,
-        userId: user.uid,
+        updatedBy: user.email,
         updatedAt: serverTimestamp(),
       };
       
@@ -338,7 +373,7 @@ export default function App() {
       }
       
       await setDoc(docRef, payload, { merge: true });
-      alert('已保存到数据库！');
+      alert('已保存到团队数据库！');
       setDbSyncStatus('success');
     } catch (err: any) {
       if (err.message && err.message.includes('Missing or insufficient permissions')) {

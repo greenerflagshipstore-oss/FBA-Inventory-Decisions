@@ -2,7 +2,7 @@
   "entities": {
     "AsinData": {
       "title": "ASIN Data",
-      "description": "Stores cost, product attributes, and inventory batches for an ASIN",
+      "description": "Stores cost, product attributes, and inventory batches for an ASIN (Team Shared)",
       "type": "object",
       "properties": {
         "unitCost": { "type": "number" },
@@ -16,17 +16,28 @@
         "tier4": { "type": "number" },
         "tier5": { "type": "number" },
         "tier6": { "type": "number" },
-        "userId": { "type": "string" },
+        "updatedBy": { "type": "string" },
         "updatedAt": { "type": "string" },
         "createdAt": { "type": "string" }
       },
-      "required": ["unitCost", "inboundFee", "fbaFee", "volume", "weight", "tier1", "tier2", "tier3", "tier4", "tier5", "tier6", "userId", "updatedAt", "createdAt"]
+      "required": ["unitCost", "inboundFee", "fbaFee", "volume", "weight", "tier1", "tier2", "tier3", "tier4", "tier5", "tier6", "updatedBy", "updatedAt", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}/asin_data/{asinId}": {
+    "/team_asin_data/{asinId}": {
       "schema": { "$ref": "#/entities/AsinData" },
-      "description": "User's ASIN database."
+      "description": "Shared Team ASIN database."
+    },
+    "/allowed_users/{email}": {
+      "schema": {
+        "title": "Allowed User",
+        "description": "Whitelist of allowed emails",
+        "type": "object",
+        "properties": {
+          "addedAt": { "type": "string" }
+        }
+      },
+      "description": "Whitelist collection. Document ID is the user's email."
     }
   }
 }

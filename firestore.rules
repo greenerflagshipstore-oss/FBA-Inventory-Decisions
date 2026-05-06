@@ -12,9 +12,13 @@ service cloud.firestore {
     function isSignedIn() { 
       return request.auth != null && request.auth.token.email_verified == true; 
     }
+    function isWhitelisted() {
+      return request.auth.token.email == 'greenerflagshipstore@gmail.com' ||
+             exists(/databases/$(database)/documents/allowed_users/$(request.auth.token.email));
+    }
 
-    function isValidAsinDataCreate(data, userId) {
-      return data.keys().hasAll(['unitCost', 'inboundFee', 'fbaFee', 'volume', 'weight', 'tier1', 'tier2', 'tier3', 'tier4', 'tier5', 'tier6', 'userId', 'updatedAt', 'createdAt']) &&
+    function isValidAsinDataCreate(data, updatedByEmail) {
+      return data.keys().hasAll(['unitCost', 'inboundFee', 'fbaFee', 'volume', 'weight', 'tier1', 'tier2', 'tier3', 'tier4', 'tier5', 'tier6', 'updatedBy', 'updatedAt', 'createdAt']) &&
              data.keys().size() == 14 &&
              data.unitCost is number && data.unitCost >= 0 &&
              data.inboundFee is number && data.inboundFee >= 0 &&
@@ -27,13 +31,13 @@ service cloud.firestore {
              data.tier4 is number && data.tier4 >= 0 &&
              data.tier5 is number && data.tier5 >= 0 &&
              data.tier6 is number && data.tier6 >= 0 &&
-             data.userId == request.auth.uid &&
-             data.userId == userId &&
+             data.updatedBy == request.auth.token.email &&
+             data.updatedBy == updatedByEmail &&
              data.createdAt == request.time &&
              data.updatedAt == request.time;
     }
 
-    function isValidAsinDataUpdate(data, userId) {
+    function isValidAsinDataUpdate(data, updatedByEmail) {
       return data.unitCost is number && data.unitCost >= 0 &&
              data.inboundFee is number && data.inboundFee >= 0 &&
              data.fbaFee is number && data.fbaFee >= 0 &&
@@ -45,33 +49,32 @@ service cloud.firestore {
              data.tier4 is number && data.tier4 >= 0 &&
              data.tier5 is number && data.tier5 >= 0 &&
              data.tier6 is number && data.tier6 >= 0 &&
-             data.userId == existing().userId &&
+             data.updatedBy == request.auth.token.email &&
+             data.updatedBy == updatedByEmail &&
              data.createdAt == existing().createdAt &&
              data.updatedAt == request.time;
     }
 
-    match /users/{userId} {
-      match /asin_data/{asinId} {
-        allow read: if isSignedIn() && request.auth.uid == userId;
-        allow list: if isSignedIn() && request.auth.uid == userId;
-        allow create: if isSignedIn() && 
-                      isValidId(userId) && 
-                      isValidId(asinId) && 
-                      request.auth.uid == userId && 
-                      isValidAsinDataCreate(incoming(), userId);
-        allow update: if isSignedIn() && 
-                      isValidId(userId) && 
-                      isValidId(asinId) && 
-                      request.auth.uid == userId && 
-                      isValidAsinDataUpdate(incoming(), userId) &&
-                      (
-                        incoming().diff(existing()).affectedKeys().hasOnly(['unitCost', 'inboundFee', 'fbaFee', 'volume', 'weight', 'tier1', 'tier2', 'tier3', 'tier4', 'tier5', 'tier6', 'updatedAt'])
-                      );
-        allow delete: if isSignedIn() && 
-                      isValidId(userId) && 
-                      isValidId(asinId) && 
-                      request.auth.uid == userId;
-      }
+    match /allowed_users/{email} {
+      allow read: if isSignedIn() && request.auth.token.email == email;
+      allow write: if isSignedIn() && request.auth.token.email == 'greenerflagshipstore@gmail.com';
+    }
+
+    match /team_asin_data/{asinId} {
+      allow read: if isSignedIn() && isWhitelisted();
+      allow list: if isSignedIn() && isWhitelisted();
+      allow create: if isSignedIn() && 
+                    isWhitelisted() &&
+                    isValidId(asinId) && 
+                    isValidAsinDataCreate(incoming(), request.auth.token.email);
+      allow update: if isSignedIn() && 
+                    isWhitelisted() &&
+                    isValidId(asinId) && 
+                    isValidAsinDataUpdate(incoming(), request.auth.token.email) &&
+                    (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['unitCost', 'inboundFee', 'fbaFee', 'volume', 'weight', 'tier1', 'tier2', 'tier3', 'tier4', 'tier5', 'tier6', 'updatedBy', 'updatedAt'])
+                    );
+      allow delete: if isSignedIn() && request.auth.token.email == 'greenerflagshipstore@gmail.com';
     }
   }
 }
