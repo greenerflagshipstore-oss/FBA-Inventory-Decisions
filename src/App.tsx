@@ -9,7 +9,7 @@ import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
 import { auth, db } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -198,6 +198,20 @@ export default function App() {
   const [isAddingWhitelist, setIsAddingWhitelist] = useState(false);
 
   useEffect(() => {
+    // Restore getRedirectResult to catch redirect errors explicitly
+    getRedirectResult(auth).then((result) => {
+      if (result?.user) {
+        setShowAuthModal(false);
+      }
+    }).catch((err: any) => {
+      console.error("Redirect login error:", err);
+      if (err.code === 'auth/unauthorized-domain') {
+        alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
+      } else if (err.code !== 'auth/popup-closed-by-user') {
+        alert('重定向登录失败：' + (err.message || '未知错误，请检查控制台。'));
+      }
+    });
+
     return onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser?.email) {
@@ -223,20 +237,26 @@ export default function App() {
     });
   }, []);
 
-  const handleGoogleLogin = async () => {
-    try {
-      await signInWithPopup(auth, new GoogleAuthProvider());
-      setShowAuthModal(false);
-    } catch (err: any) {
-      console.error("Login failed:", err);
-      if (err.code === 'auth/unauthorized-domain') {
-        alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
-      } else if (err.code === 'auth/popup-blocked') {
-        alert('浏览器拦截了登录弹窗！\n\n请在浏览器地址栏右侧（或者设置中）允许 "fba-inventory-decisions.vercel.app" 弹出窗口，然后再试一次。');
-      } else if (err.code !== 'auth/popup-closed-by-user') {
-        alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
-      }
-    }
+  const handleGoogleLogin = () => {
+    // 移除 async/await 以防止浏览器因为生命周期延迟而拦截弹窗
+    const provider = new GoogleAuthProvider();
+    signInWithPopup(auth, provider)
+      .then(() => {
+        setShowAuthModal(false);
+      })
+      .catch((err: any) => {
+        console.error("Login failed:", err);
+        if (err.code === 'auth/unauthorized-domain') {
+          alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
+        } else if (err.code === 'auth/popup-blocked') {
+          // Fallback to redirect directly without async/await delays
+          signInWithRedirect(auth, provider).catch(redirectErr => {
+            alert('重定向登录失败：' + (redirectErr.message || '未知错误'));
+          });
+        } else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+          alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
+        }
+      });
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
