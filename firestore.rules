@@ -56,7 +56,8 @@ service cloud.firestore {
     }
 
     match /allowed_users/{email} {
-      allow read: if isSignedIn() && request.auth.token.email == email;
+      allow read: if isSignedIn() && (request.auth.token.email == email || request.auth.token.email == 'greenerflagshipstore@gmail.com');
+      allow list: if isSignedIn() && request.auth.token.email == 'greenerflagshipstore@gmail.com';
       allow write: if isSignedIn() && request.auth.token.email == 'greenerflagshipstore@gmail.com';
     }
 

@@ -9,7 +9,7 @@ import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
 import { auth, db } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -192,21 +192,12 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
+  // Whitelist Management Modal
+  const [showWhitelistModal, setShowWhitelistModal] = useState(false);
+  const [whitelistEmailInput, setWhitelistEmailInput] = useState('');
+  const [isAddingWhitelist, setIsAddingWhitelist] = useState(false);
+
   useEffect(() => {
-    getRedirectResult(auth).then((result) => {
-      // result is null if no redirect happened
-      if (result?.user) {
-        setShowAuthModal(false);
-      }
-    }).catch((err) => {
-      console.error("Redirect login error:", err);
-      if (err.code === 'auth/unauthorized-domain') {
-        alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
-      } else {
-        alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
-      }
-    });
-    
     return onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser?.email) {
@@ -218,7 +209,7 @@ export default function App() {
             const docSnap = await getDoc(whitelistRef);
             setIsWhitelisted(docSnap.exists());
             if (!docSnap.exists()) {
-               alert('登录成功，但您的邮箱未在白名单中，无法访问数据。请联系管理员添加您的邮箱。');
+               alert(`登录成功，但您的邮箱（${currentUser.email}）未在白名单中，无法访问数据。请联系管理员将此邮箱加入白名单。`);
                signOut(auth);
             }
           } catch (err) {
@@ -234,12 +225,15 @@ export default function App() {
 
   const handleGoogleLogin = async () => {
     try {
-      await signInWithRedirect(auth, new GoogleAuthProvider());
+      await signInWithPopup(auth, new GoogleAuthProvider());
+      setShowAuthModal(false);
     } catch (err: any) {
       console.error("Login failed:", err);
       if (err.code === 'auth/unauthorized-domain') {
-        alert('登录失败：当前域名未被授权。请前往 Firebase Console -> Authentication -> Settings -> Authorized domains 添加您的网站域名！');
-      } else {
+        alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
+      } else if (err.code === 'auth/popup-blocked') {
+        alert('登录失败：浏览器拦截了弹窗，请开启弹窗权限后重试，或者直接使用上方邮箱注册/登录！');
+      } else if (err.code !== 'auth/popup-closed-by-user') {
         alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
       }
     }
@@ -277,6 +271,31 @@ export default function App() {
   };
 
   const handleLogout = () => signOut(auth);
+
+  const handleAddWhitelist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emailToAdd = whitelistEmailInput.trim().toLowerCase();
+    if (!emailToAdd) return;
+    
+    setIsAddingWhitelist(true);
+    try {
+      await setDoc(doc(db, 'allowed_users', emailToAdd), {
+        addedAt: serverTimestamp()
+      });
+      alert(`成功将 ${emailToAdd} 加入白名单！`);
+      setWhitelistEmailInput('');
+      setShowWhitelistModal(false);
+    } catch (err: any) {
+      console.error('Failed to add whitelist:', err);
+      if (err.message && err.message.includes('Missing or insufficient permissions')) {
+        alert('没有权限添加白名单，只有主账号可以操作。');
+      } else {
+        alert('添加失败：' + err.message);
+      }
+    } finally {
+      setIsAddingWhitelist(false);
+    }
+  };
 
   // 3. File Upload & ASIN Sync
   const [asin, setAsin] = useState('');
@@ -643,9 +662,14 @@ export default function App() {
                  <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
                  <span className="text-slate-300">{user.email}</span>
                  {user.email === 'greenerflagshipstore@gmail.com' && (
-                   <a href="https://console.firebase.google.com/project/magnetic-blade-479508-c5/firestore/databases/ai-studio-2e49efc1-7a52-43af-87e4-5c4d3bacc896/data/~2Fteam_asin_data" target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 transition-colors ml-4 font-medium text-xs border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 rounded">
-                     查看云端数据库
-                   </a>
+                   <>
+                     <button onClick={() => setShowWhitelistModal(true)} className="text-blue-400 hover:text-blue-300 transition-colors ml-4 font-medium text-xs border border-blue-500/30 bg-blue-500/10 px-2 py-1 rounded">
+                       白名单管理
+                     </button>
+                     <a href="https://console.firebase.google.com/project/magnetic-blade-479508-c5/firestore/databases/ai-studio-2e49efc1-7a52-43af-87e4-5c4d3bacc896/data/~2Fteam_asin_data" target="_blank" rel="noopener noreferrer" className="text-emerald-400 hover:text-emerald-300 transition-colors ml-2 font-medium text-xs border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 rounded">
+                       查看云端数据库
+                     </a>
+                   </>
                  )}
                  <button onClick={handleLogout} className="text-blue-400 hover:text-blue-300 transition-colors ml-2 font-medium">退出</button>
                </div>
@@ -1092,6 +1116,40 @@ export default function App() {
               </svg>
               Google 帐号重定向登录
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Whitelist Modal */}
+      {showWhitelistModal && user?.email === 'greenerflagshipstore@gmail.com' && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 w-full max-w-sm shadow-2xl relative">
+            <button onClick={() => setShowWhitelistModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-white">
+              <XCircle className="w-5 h-5" />
+            </button>
+            <h2 className="text-xl font-semibold mb-6 text-slate-50">白名单管理</h2>
+            
+            <form onSubmit={handleAddWhitelist} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-slate-300">添加团队成员邮箱到白名单</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="例如 member@gmail.com"
+                  value={whitelistEmailInput}
+                  onChange={(e) => setWhitelistEmailInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 text-slate-200"
+                />
+              </div>
+              
+              <button
+                type="submit"
+                disabled={isAddingWhitelist || !whitelistEmailInput}
+                className="w-full py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 transition-colors text-white rounded-lg text-sm font-medium shadow"
+              >
+                {isAddingWhitelist ? '正在添加...' : '确认添加'}
+              </button>
+            </form>
           </div>
         </div>
       )}
