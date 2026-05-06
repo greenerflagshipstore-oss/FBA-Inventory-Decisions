@@ -9,7 +9,7 @@ import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
 import { auth, db } from './firebase';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithRedirect, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
+import { onAuthStateChanged, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut, User, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -193,6 +193,20 @@ export default function App() {
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
   useEffect(() => {
+    getRedirectResult(auth).then((result) => {
+      // result is null if no redirect happened
+      if (result?.user) {
+        setShowAuthModal(false);
+      }
+    }).catch((err) => {
+      console.error("Redirect login error:", err);
+      if (err.code === 'auth/unauthorized-domain') {
+        alert('登录失败：当前域名未被授权。请前往 Firebase Console 添加。');
+      } else {
+        alert('登录失败：' + (err.message || '未知错误，请检查控制台。'));
+      }
+    });
+    
     return onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser?.email) {
