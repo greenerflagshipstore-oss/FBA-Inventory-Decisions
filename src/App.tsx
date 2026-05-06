@@ -3,13 +3,52 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   ComposedChart, Bar, Legend, ReferenceLine
 } from 'recharts';
-import { AlertTriangle, DollarSign, Package, Clock, TrendingDown, Info, Upload, FileSpreadsheet, CheckCircle2, XCircle } from 'lucide-react';
+import { AlertTriangle, DollarSign, Package, Clock, TrendingDown, Info, Upload, FileSpreadsheet, CheckCircle2, XCircle, Database, Save } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import * as XLSX from 'xlsx';
+import { auth, db } from './firebase';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut, User } from 'firebase/auth';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+// --- Error Handling ---
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+  }
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
 }
 
 // --- Constants & Helper Functions ---
@@ -141,6 +180,15 @@ export default function App() {
   const [startDate, setStartDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [utilization, setUtilization] = useState('22-28');
 
+  // Firebase Auth
+  const [user, setUser] = useState<User | null>(null);
+  useEffect(() => {
+    return onAuthStateChanged(auth, setUser);
+  }, []);
+
+  const handleLogin = () => signInWithPopup(auth, new GoogleAuthProvider());
+  const handleLogout = () => signOut(auth);
+
   // 3. File Upload & ASIN Sync
   const [asin, setAsin] = useState('');
   const [uploadedData, setUploadedData] = useState<any[][] | null>(null);
@@ -150,6 +198,8 @@ export default function App() {
   const [costUploadedData, setCostUploadedData] = useState<any[][] | null>(null);
   const [costFileName, setCostFileName] = useState('');
   const [costSyncStatus, setCostSyncStatus] = useState<'idle' | 'success' | 'not_found'>('idle');
+
+  const [dbSyncStatus, setDbSyncStatus] = useState<'idle' | 'loading' | 'success' | 'not_found'>('idle');
 
   useEffect(() => {
     if (!asin.trim() || !uploadedData) {
@@ -209,6 +259,95 @@ export default function App() {
       setCostSyncStatus('not_found');
     }
   }, [asin, costUploadedData]);
+
+  useEffect(() => {
+    if (!asin.trim() || !user) {
+      setDbSyncStatus('idle');
+      return;
+    }
+    const targetAsin = asin.trim().toUpperCase();
+    
+    const fetchDb = async () => {
+      setDbSyncStatus('loading');
+      const docPath = `users/${user.uid}/asin_data/${targetAsin}`;
+      try {
+        const docRef = doc(db, 'users', user.uid, 'asin_data', targetAsin);
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setUnitCost(data.unitCost);
+          setInboundFee(data.inboundFee);
+          setFbaFee(data.fbaFee);
+          setVolume(data.volume);
+          setWeight(data.weight);
+          
+          setInventoryBatches(prev => {
+            const next = [...prev];
+            next[0].quantity = data.tier1 ?? next[0].quantity;
+            next[1].quantity = data.tier2 ?? next[1].quantity;
+            next[2].quantity = data.tier3 ?? next[2].quantity;
+            next[3].quantity = data.tier4 ?? next[3].quantity;
+            next[4].quantity = data.tier5 ?? next[4].quantity;
+            next[5].quantity = data.tier6 ?? next[5].quantity;
+            return next;
+          });
+
+          setDbSyncStatus('success');
+        } else {
+          setDbSyncStatus('not_found');
+        }
+      } catch (err: any) {
+         if (err.message && err.message.includes('Missing or insufficient permissions')) {
+            handleFirestoreError(err, OperationType.GET, docPath);
+         }
+         console.error(err);
+         setDbSyncStatus('not_found');
+      }
+    };
+
+    const timer = setTimeout(fetchDb, 500);
+    return () => clearTimeout(timer);
+  }, [asin, user]);
+
+  const handleSaveToDB = async () => {
+    if (!user || !asin.trim()) return alert('请先登录并输入ASIN');
+    const targetAsin = asin.trim().toUpperCase();
+    const docPath = `users/${user.uid}/asin_data/${targetAsin}`;
+    try {
+      const docRef = doc(db, 'users', user.uid, 'asin_data', targetAsin);
+      
+      const payload: any = {
+        unitCost,
+        inboundFee,
+        fbaFee,
+        volume,
+        weight,
+        tier1: inventoryBatches[0].quantity,
+        tier2: inventoryBatches[1].quantity,
+        tier3: inventoryBatches[2].quantity,
+        tier4: inventoryBatches[3].quantity,
+        tier5: inventoryBatches[4].quantity,
+        tier6: inventoryBatches[5].quantity,
+        userId: user.uid,
+        updatedAt: serverTimestamp(),
+      };
+      
+      const existing = await getDoc(docRef);
+      if (!existing.exists()) {
+        payload.createdAt = serverTimestamp();
+      }
+      
+      await setDoc(docRef, payload, { merge: true });
+      alert('已保存到数据库！');
+      setDbSyncStatus('success');
+    } catch (err: any) {
+      if (err.message && err.message.includes('Missing or insufficient permissions')) {
+         handleFirestoreError(err, OperationType.WRITE, docPath);
+      }
+      console.error(err);
+      alert('保存失败：' + (err instanceof Error ? err.message : String(err)));
+    }
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -403,12 +542,26 @@ export default function App() {
             <h1 className="text-2xl font-bold text-slate-50 tracking-tight">FBA 清仓测算与决策仪表盘</h1>
             <p className="text-sm text-slate-400 mt-1">动态库存消耗与盈亏模拟器</p>
           </div>
-          {isWorseThanDisposal && (
-            <div className="flex items-center gap-2 bg-red-500/10 text-red-400 px-4 py-2 rounded-lg border border-red-500/20">
-              <AlertTriangle className="w-5 h-5" />
-              <span className="text-sm font-medium">警告：当前动销极差，卖货不如直接弃置！</span>
-            </div>
-          )}
+          <div className="flex flex-col sm:flex-row items-center gap-4">
+            {isWorseThanDisposal && (
+              <div className="flex items-center gap-2 bg-red-500/10 text-red-400 px-4 py-2 rounded-lg border border-red-500/20">
+                <AlertTriangle className="w-5 h-5" />
+                <span className="text-sm font-medium">警告：当前动销极差，卖货不如直接弃置！</span>
+              </div>
+            )}
+            {user ? (
+               <div className="text-sm flex items-center gap-2 bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-700">
+                 <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
+                 <span className="text-slate-300">{user.email}</span>
+                 <button onClick={handleLogout} className="text-blue-400 hover:text-blue-300 transition-colors ml-2 font-medium">退出</button>
+               </div>
+            ) : (
+               <button onClick={handleLogin} className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 transition-colors text-white rounded-lg text-sm font-medium shadow w-full sm:w-auto">
+                 <Database className="w-4 h-4" />
+                 登录使用数据库
+               </button>
+            )}
+          </div>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -542,7 +695,17 @@ export default function App() {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs text-slate-500 mb-1">3. 输入产品识别号 (ASIN) 自动同步</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs text-slate-500">3. 输入产品识别号 (ASIN) 自动同步</label>
+                      <button 
+                        onClick={handleSaveToDB}
+                        disabled={!user || !asin.trim()}
+                        className="flex items-center gap-1.5 text-xs bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 px-2.5 py-1 rounded border border-emerald-500/30 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        写回云端数据库
+                      </button>
+                    </div>
                     <div className="flex items-center gap-3">
                       <Input 
                         type="text" 
@@ -551,7 +714,14 @@ export default function App() {
                         value={asin}
                         onChange={e => setAsin(e.target.value)}
                       />
-                      <div className="flex items-center gap-4 text-xs">
+                      <div className="flex items-center gap-4 text-xs flex-wrap">
+                        <span className="flex items-center gap-1 text-slate-400">
+                          <Database className="w-3 h-3" />
+                          云端数据: 
+                          {dbSyncStatus === 'loading' ? <span className="text-amber-400">加载中...</span> :
+                           dbSyncStatus === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-500" title="已从数据库加载" /> : 
+                           dbSyncStatus === 'not_found' ? <XCircle className="w-4 h-4 text-red-500" title="数据库无此ASIN" /> : '-'}
+                        </span>
                         <span className="flex items-center gap-1 text-slate-400">
                           属性表: 
                           {syncStatus === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-500" title="同步成功" /> : 

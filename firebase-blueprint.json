@@ -1,0 +1,32 @@
+{
+  "entities": {
+    "AsinData": {
+      "title": "ASIN Data",
+      "description": "Stores cost, product attributes, and inventory batches for an ASIN",
+      "type": "object",
+      "properties": {
+        "unitCost": { "type": "number" },
+        "inboundFee": { "type": "number" },
+        "fbaFee": { "type": "number" },
+        "volume": { "type": "number" },
+        "weight": { "type": "number" },
+        "tier1": { "type": "number" },
+        "tier2": { "type": "number" },
+        "tier3": { "type": "number" },
+        "tier4": { "type": "number" },
+        "tier5": { "type": "number" },
+        "tier6": { "type": "number" },
+        "userId": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["unitCost", "inboundFee", "fbaFee", "volume", "weight", "tier1", "tier2", "tier3", "tier4", "tier5", "tier6", "userId", "updatedAt", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/asin_data/{asinId}": {
+      "schema": { "$ref": "#/entities/AsinData" },
+      "description": "User's ASIN database."
+    }
+  }
+}
